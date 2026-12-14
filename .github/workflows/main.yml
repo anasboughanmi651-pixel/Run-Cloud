@@ -89,11 +89,27 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
+      - name: Add a Maven Central mirror (avoids "Could not find ..." download errors)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/mirror.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          allprojects {
+              buildscript.repositories { maven { url mirror } }
+              repositories { maven { url mirror } }
+          }
+          GRADLE
+
       - name: Build debug APK
         working-directory: ${{ env.APP_DIR }}/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          for i in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon --stacktrace && exit 0
+            echo "Build attempt $i failed, retrying in 30s..."
+            sleep 30
+          done
+          exit 1
 
       - name: Build signed release APK (only if the keystore secrets exist)
         if: env.HAS_KEYSTORE == 'true'
