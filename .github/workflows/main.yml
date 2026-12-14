@@ -29,12 +29,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find the project folder (works even if the files were uploaded inside a sub-folder)
+      - name: Find the project (unzips any .zip in the repository by itself)
         run: |
-          f="$(find . -maxdepth 4 -name capacitor.config.json -not -path '*/node_modules/*' | head -1)"
+          find_cfg() { find "$1" -maxdepth 4 -name capacitor.config.json -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | head -1; }
+          f="$(find_cfg .)"
+          if [ -z "$f" ]; then
+            echo "No project files in the repository, looking for a .zip to unpack..."
+            n=0
+            while IFS= read -r z; do
+              n=$((n+1)); d="$GITHUB_WORKSPACE/_unzipped/$n"; mkdir -p "$d"
+              echo "Unpacking: $z"
+              unzip -q -o "$z" -d "$d" || echo "  (could not unpack $z)"
+              f="$(find_cfg "$d")"
+              if [ -n "$f" ]; then break; fi
+            done < <(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' -not -path './_unzipped/*' -not -path '*/node_modules/*')
+          fi
           if [ -z "$f" ] || [ ! -f "$(dirname "$f")/package.json" ]; then
-            echo "::error::package.json / capacitor.config.json were not found in this repository. Upload ALL the files of the project (www, assets, tools, package.json, capacitor.config.json)."
-            echo "Files in the repository:"; find . -maxdepth 3 -not -path './.git*' | head -50
+            echo "::error::Could not find the app project (package.json + capacitor.config.json), neither as files nor inside a .zip. Upload Run_Cloud_APP_GitHub.zip (or its extracted files) to the repository."
+            echo "Files in the repository:"; find . -maxdepth 3 -not -path './.git/*' -not -name '.git' | head -50
             exit 1
           fi
           echo "APP_DIR=$(cd "$(dirname "$f")" && pwd)" >> "$GITHUB_ENV"
