@@ -29,6 +29,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Find the project folder (works even if the files were uploaded inside a sub-folder)
+        run: |
+          f="$(find . -maxdepth 4 -name capacitor.config.json -not -path '*/node_modules/*' | head -1)"
+          if [ -z "$f" ] || [ ! -f "$(dirname "$f")/package.json" ]; then
+            echo "::error::package.json / capacitor.config.json were not found in this repository. Upload ALL the files of the project (www, assets, tools, package.json, capacitor.config.json)."
+            echo "Files in the repository:"; find . -maxdepth 3 -not -path './.git*' | head -50
+            exit 1
+          fi
+          echo "APP_DIR=$(cd "$(dirname "$f")" && pwd)" >> "$GITHUB_ENV"
+          echo "Project folder: $(dirname "$f")"
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -41,14 +52,17 @@ jobs:
           java-version: 17
 
       - name: Install dependencies
+        working-directory: ${{ env.APP_DIR }}
         run: |
           npm install --no-audit --no-fund
           pip install --quiet pillow
 
       - name: Create the Android project
+        working-directory: ${{ env.APP_DIR }}
         run: npx cap add android
 
       - name: Icons, splash, colours, cleartext, version
+        working-directory: ${{ env.APP_DIR }}
         env:
           VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '2.0.0' }}
           VERSION_CODE: ${{ github.run_number }}
@@ -57,20 +71,21 @@ jobs:
           python3 tools/make_android_assets.py
 
       - name: Copy the web app into the project
+        working-directory: ${{ env.APP_DIR }}
         run: npx cap sync android
 
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Build debug APK
-        working-directory: android
+        working-directory: ${{ env.APP_DIR }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Build signed release APK (only if the keystore secrets exist)
         if: env.HAS_KEYSTORE == 'true'
-        working-directory: android
+        working-directory: ${{ env.APP_DIR }}/android
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -89,10 +104,10 @@ jobs:
 
       - name: Name the files
         run: |
-          mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/RunCloud-debug.apk
-          if [ -f android/app/build/outputs/apk/release/RunCloud-release.apk ]; then cp android/app/build/outputs/apk/release/RunCloud-release.apk dist/RunCloud-release.apk; fi
-          ls -la dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$GITHUB_WORKSPACE/dist/RunCloud-debug.apk"
+          if [ -f "$APP_DIR/android/app/build/outputs/apk/release/RunCloud-release.apk" ]; then cp "$APP_DIR/android/app/build/outputs/apk/release/RunCloud-release.apk" "$GITHUB_WORKSPACE/dist/RunCloud-release.apk"; fi
+          ls -la "$GITHUB_WORKSPACE/dist"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
